@@ -79,6 +79,7 @@ export default function LoginScreen() {
     setLoading(true);
     try {
       await register(nombre.trim(), email.trim(), password);
+      Alert.alert('Éxito', '¡Cuenta creada exitosamente!');
       router.replace('/(tabs)/dashboard');
     } catch (error: any) {
       const msg = error.response?.data?.message || 'Error al registrarse';

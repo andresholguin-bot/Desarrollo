@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,7 +11,9 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
+  Switch,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import api from '../api';
 
 const COLORS = {
@@ -23,6 +25,8 @@ const COLORS = {
   text: '#111827',
   textLight: '#6B7280',
   border: '#E5E7EB',
+  warningBg: '#FEF3C7',
+  warning: '#D97706',
 };
 
 const CATEGORIAS = [
@@ -35,6 +39,31 @@ const CATEGORIAS = [
   'Otros',
 ];
 
+const getTodayFormatted = () => {
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const yyyy = now.getFullYear();
+  return `${dd}-${mm}-${yyyy}`;
+};
+
+const formatMoney = (value: number | string) => {
+  const num = typeof value === 'string' ? parseFloat(value) : value;
+  return new Intl.NumberFormat('es-CO', {
+    style: 'currency',
+    currency: 'COP',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  }).format(num);
+};
+
+interface Deuda {
+  id: string;
+  concepto: string;
+  saldo_actual: string;
+  estado: string;
+}
+
 interface AddModalProps {
   visible: boolean;
   type: 'ingreso' | 'gasto';
@@ -45,19 +74,51 @@ interface AddModalProps {
 export default function AddModal({ visible, type, onClose, onSuccess }: AddModalProps) {
   const [concepto, setConcepto] = useState('');
   const [monto, setMonto] = useState('');
-  const [fecha, setFecha] = useState('');
+  const [fecha, setFecha] = useState(getTodayFormatted());
   const [notas, setNotas] = useState('');
   const [categoria, setCategoria] = useState('');
-  const [showCategorias, setShowCategorias] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  // Debt payment states
+  const [isPagoDeuda, setIsPagoDeuda] = useState(false);
+  const [deudasActivas, setDeudasActivas] = useState<Deuda[]>([]);
+  const [selectedDeuda, setSelectedDeuda] = useState<Deuda | null>(null);
+  const [loadingDeudas, setLoadingDeudas] = useState(false);
+
+  useEffect(() => {
+    if (visible) {
+      setFecha(getTodayFormatted());
+    }
+  }, [visible]);
+
+  useEffect(() => {
+    if (isPagoDeuda && type === 'gasto') {
+      fetchDeudasActivas();
+    }
+  }, [isPagoDeuda]);
+
+  const fetchDeudasActivas = async () => {
+    setLoadingDeudas(true);
+    try {
+      const response = await api.get('/deudas');
+      const allDeudas = response.data.data || [];
+      setDeudasActivas(allDeudas.filter((d: Deuda) => d.estado === 'activa'));
+    } catch {
+      Alert.alert('Error', 'No se pudieron cargar las deudas');
+    } finally {
+      setLoadingDeudas(false);
+    }
+  };
 
   const resetForm = () => {
     setConcepto('');
     setMonto('');
-    setFecha('');
+    setFecha(getTodayFormatted());
     setNotas('');
     setCategoria('');
-    setShowCategorias(false);
+    setIsPagoDeuda(false);
+    setSelectedDeuda(null);
+    setDeudasActivas([]);
   };
 
   const handleClose = () => {
@@ -84,6 +145,25 @@ export default function AddModal({ visible, type, onClose, onSuccess }: AddModal
     const year = parseInt(yyyy, 10);
     if (day < 1 || day > 31 || month < 1 || month > 12 || year < 2000) return null;
     return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+  };
+
+  const confirmAndSubmit = () => {
+    if (isPagoDeuda && selectedDeuda) {
+      const montoNum = parseFloat(monto);
+      const saldoDeuda = parseFloat(selectedDeuda.saldo_actual);
+      if (montoNum > saldoDeuda) {
+        Alert.alert(
+          'Advertencia',
+          `El monto (${formatMoney(montoNum)}) es mayor al saldo de la deuda (${formatMoney(saldoDeuda)}). ¿Continuar?`,
+          [
+            { text: 'Cancelar', style: 'cancel' },
+            { text: 'Continuar', onPress: handleSubmit },
+          ]
+        );
+        return;
+      }
+    }
+    handleSubmit();
   };
 
   const handleSubmit = async () => {
@@ -116,13 +196,18 @@ export default function AddModal({ visible, type, onClose, onSuccess }: AddModal
           notas: notas.trim() || null,
         });
       } else {
-        await api.post('/gastos', {
+        const gastoBody: any = {
           concepto: concepto.trim(),
           monto: montoNum,
-          categoria: categoria || null,
           fecha_gasto: fechaISO,
           notas: notas.trim() || null,
-        });
+        };
+        if (isPagoDeuda && selectedDeuda) {
+          gastoBody.deuda_id = selectedDeuda.id;
+        } else {
+          gastoBody.categoria = categoria || null;
+        }
+        await api.post('/gastos', gastoBody);
       }
       Alert.alert('Éxito', `${type === 'ingreso' ? 'Ingreso' : 'Gasto'} agregado correctamente`);
       resetForm();
@@ -187,42 +272,94 @@ export default function AddModal({ visible, type, onClose, onSuccess }: AddModal
 
             {type === 'gasto' && (
               <>
-                <Text style={styles.label}>Categoría</Text>
-                <TouchableOpacity
-                  testID="categoria-picker-btn"
-                  style={styles.input}
-                  onPress={() => setShowCategorias(!showCategorias)}
-                >
-                  <Text style={categoria ? styles.inputText : styles.placeholderText}>
-                    {categoria || 'Seleccionar categoría'}
-                  </Text>
-                </TouchableOpacity>
-                {showCategorias && (
-                  <View style={styles.categoriasContainer}>
-                    {CATEGORIAS.map((cat) => (
-                      <TouchableOpacity
-                        key={cat}
-                        testID={`categoria-option-${cat}`}
-                        style={[
-                          styles.categoriaItem,
-                          categoria === cat && styles.categoriaItemActive,
-                        ]}
-                        onPress={() => {
-                          setCategoria(cat);
-                          setShowCategorias(false);
-                        }}
-                      >
-                        <Text
-                          style={[
-                            styles.categoriaText,
-                            categoria === cat && styles.categoriaTextActive,
-                          ]}
-                        >
-                          {cat}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
+                {/* Toggle pago de deuda */}
+                <View testID="toggle-pago-deuda" style={styles.toggleRow}>
+                  <View style={styles.toggleInfo}>
+                    <Ionicons name="card-outline" size={20} color={COLORS.primary} />
+                    <Text style={styles.toggleLabel}>¿Es pago de deuda?</Text>
                   </View>
+                  <Switch
+                    testID="switch-pago-deuda"
+                    value={isPagoDeuda}
+                    onValueChange={(val) => {
+                      setIsPagoDeuda(val);
+                      if (!val) {
+                        setSelectedDeuda(null);
+                      }
+                    }}
+                    trackColor={{ false: COLORS.border, true: COLORS.primary }}
+                    thumbColor="#FFFFFF"
+                  />
+                </View>
+
+                {isPagoDeuda ? (
+                  <>
+                    <Text style={styles.label}>Seleccionar deuda</Text>
+                    {loadingDeudas ? (
+                      <ActivityIndicator color={COLORS.primary} style={{ marginVertical: 12 }} />
+                    ) : deudasActivas.length > 0 ? (
+                      <View style={styles.selectorList}>
+                        {deudasActivas.map((deuda) => (
+                          <TouchableOpacity
+                            key={deuda.id}
+                            testID={`deuda-option-${deuda.id}`}
+                            style={[
+                              styles.selectorItem,
+                              selectedDeuda?.id === deuda.id && styles.selectorItemActive,
+                            ]}
+                            onPress={() => setSelectedDeuda(deuda)}
+                          >
+                            <Text
+                              style={[
+                                styles.selectorItemText,
+                                selectedDeuda?.id === deuda.id && styles.selectorItemTextActive,
+                              ]}
+                            >
+                              {deuda.concepto}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.selectorItemSubtext,
+                                selectedDeuda?.id === deuda.id && styles.selectorItemTextActive,
+                              ]}
+                            >
+                              Saldo: {formatMoney(deuda.saldo_actual)}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    ) : (
+                      <View style={styles.emptyDeudas}>
+                        <Text style={styles.emptyDeudasText}>No hay deudas activas</Text>
+                      </View>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.label}>Categoría</Text>
+                    <View style={styles.selectorList}>
+                      {CATEGORIAS.map((cat) => (
+                        <TouchableOpacity
+                          key={cat}
+                          testID={`categoria-option-${cat}`}
+                          style={[
+                            styles.selectorItem,
+                            categoria === cat && styles.selectorItemActive,
+                          ]}
+                          onPress={() => setCategoria(categoria === cat ? '' : cat)}
+                        >
+                          <Text
+                            style={[
+                              styles.selectorItemText,
+                              categoria === cat && styles.selectorItemTextActive,
+                            ]}
+                          >
+                            {cat}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </>
                 )}
               </>
             )}
@@ -242,7 +379,7 @@ export default function AddModal({ visible, type, onClose, onSuccess }: AddModal
             <TouchableOpacity
               testID="submit-btn"
               style={[styles.submitBtn, loading && styles.submitBtnDisabled]}
-              onPress={handleSubmit}
+              onPress={confirmAndSubmit}
               disabled={loading}
             >
               {loading ? (
@@ -305,42 +442,70 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: COLORS.text,
   },
-  inputText: {
-    fontSize: 16,
-    color: COLORS.text,
-  },
-  placeholderText: {
-    fontSize: 16,
-    color: COLORS.textLight,
-  },
   textArea: {
     minHeight: 80,
     textAlignVertical: 'top',
   },
-  categoriasContainer: {
+  toggleRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 8,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.bg,
+    borderRadius: 12,
+    padding: 14,
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
-  categoriaItem: {
+  toggleInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  toggleLabel: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  selectorList: {
+    gap: 8,
+    marginTop: 4,
+  },
+  selectorItem: {
+    padding: 12,
+    borderRadius: 10,
     backgroundColor: COLORS.bg,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: 20,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
   },
-  categoriaItemActive: {
+  selectorItemActive: {
     backgroundColor: COLORS.primary,
     borderColor: COLORS.primary,
   },
-  categoriaText: {
+  selectorItemText: {
     fontSize: 14,
+    fontWeight: '600',
     color: COLORS.text,
   },
-  categoriaTextActive: {
+  selectorItemTextActive: {
     color: '#FFFFFF',
+  },
+  selectorItemSubtext: {
+    fontSize: 12,
+    color: COLORS.textLight,
+    marginTop: 2,
+  },
+  emptyDeudas: {
+    padding: 16,
+    alignItems: 'center',
+    backgroundColor: COLORS.bg,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  emptyDeudasText: {
+    fontSize: 14,
+    color: COLORS.textLight,
   },
   submitBtn: {
     backgroundColor: COLORS.primary,

@@ -18,31 +18,43 @@ export default function TabsLayout() {
           backgroundColor: COLORS.card,
           borderTopWidth: 1,
           borderTopColor: '#E5E7EB',
-          paddingBottom: 8,
-          paddingTop: 8,
-          height: 60,
+          paddingBottom: 10,
+          paddingTop: 10,
+          height: 70,
         },
         tabBarLabelStyle: {
           fontSize: 12,
           fontWeight: '600',
+        },
+        tabBarIconStyle: {
+          marginTop: 5,
         },
       }}
     >
       <Tabs.Screen
         name="dashboard"
         options={{
-          title: 'Inicio',
+          tabBarLabel: 'Inicio',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="home" size={size} color={color} />
+            <Ionicons name="home" size={size + 4} color={color} />
           ),
         }}
       />
       <Tabs.Screen
         name="transactions"
         options={{
-          title: 'Transacciones',
+          tabBarLabel: 'Movimientos',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="list" size={size} color={color} />
+            <Ionicons name="swap-horizontal" size={size + 4} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="debts"
+        options={{
+          tabBarLabel: 'Deudas',
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="card" size={size + 4} color={color} />
           ),
         }}
       />
